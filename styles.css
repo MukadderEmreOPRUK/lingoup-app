@@ -33,9 +33,9 @@ input,select,textarea{font:inherit}
 .device-frame{width:430px;height:860px;margin:24px auto;border-radius:34px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.20);background:var(--bg);border:8px solid #0b0f1a}
 .app-shell{display:flex;flex-direction:column;height:100%;background:var(--bg);position:relative}
 #toastHost{position:absolute;left:0;right:0;bottom:84px;display:flex;justify-content:center;pointer-events:none;z-index:60}
-.screen-content{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
-.page{padding:20px 18px 112px}
-.page.no-nav-pad{padding-bottom:28px}
+.screen-content{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-top:env(safe-area-inset-top)}
+.page{padding:20px 18px calc(112px + env(safe-area-inset-bottom))}
+.page.no-nav-pad{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
 @media(max-width:500px){
   .device-frame{margin:0;border-radius:0;width:100%;height:100vh;border:0;box-shadow:none}
 }
@@ -75,7 +75,7 @@ h3{font-size:15px;margin-bottom:5px}
 :root[data-theme="dark"] .chip{background:#123829;color:#4be8a2}
 .chip-lock{background:#f3e9ff;color:#7a3fd6}
 .bottom-navigation{
-  position:absolute; left:50%; bottom:18px; transform:translateX(-50%);
+  position:absolute; left:50%; bottom:calc(18px + env(safe-area-inset-bottom)); transform:translateX(-50%);
   width:min(390px, calc(100% - 24px)); height:74px;
   display:grid; grid-template-columns:repeat(5,1fr);
   background:rgba(255,255,255,.96); backdrop-filter:blur(20px);
@@ -198,7 +198,7 @@ input[type=file]{display:none}
 .switchrow:last-child{border-bottom:0}
 
 /* ---- Yeni Üst Bar ---- */
-.app-topbar{height:64px;background:var(--card);border:1px solid var(--line);border-radius:20px;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;box-shadow:0 8px 25px rgba(20,35,50,.07);margin-bottom:18px}
+.app-topbar{height:64px;background:var(--card);border:1px solid var(--line);border-radius:20px;display:flex;align-items:center;justify-content:space-between;padding:8px 12px;box-shadow:0 8px 25px rgba(20,35,50,.07);margin-bottom:18px;position:sticky;top:0;z-index:45}
 .top-logo{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:800}
 .top-logo span{color:var(--green)}
 .mini-logo{width:32px;height:32px;border-radius:10px;overflow:hidden;display:grid;place-items:center;flex-shrink:0;box-shadow:0 3px 8px rgba(20,35,60,.18)}
