@@ -736,7 +736,7 @@ function lessonSpeakingHTML(L){
   return `<div class="muted small" style="margin-bottom:6px">${L.unit.title} • Konuşma ${L.speakPos+1}/${L.speakPool.length}</div>
   <h2>Bu cümleyi söyle</h2>
   <div class="card" style="text-align:center"><b style="font-size:17px">${sent[0].join(' ')}</b><p class="muted small" style="margin-top:6px">${sent[1]}</p>
-    <button class="speak-mini" id="lpListenModel" style="margin-top:8px">🔊 Örneği dinle</button></div>
+    <button class="listen-model-btn" id="lpListenModel" style="margin-top:10px">🔊 Örneği dinle</button></div>
   <div class="mic-wrap"><button class="mic ${L.listening?'listening':''}" id="lpMic">${L.listening?'●':'🎤'}</button></div>
   <p class="muted small" style="text-align:center;margin-top:-6px">${supported? 'Konuşmak için mikrofona dokun' : 'Bu cihazda konuşma tanıma desteklenmiyor (Chrome önerilir)'}</p>
   ${trialNote}
@@ -938,7 +938,7 @@ function practiceSpeakingHTML(lv){
   const supported = ('webkitSpeechRecognition' in window) || ('SpeechRecognition' in window);
   const trialNote = !state.premium ? `<p class="muted small" style="text-align:center;margin-top:8px">Ücretsiz deneme: ${state.speakingFreeUsed}/${SPEAKING_FREE_LIMIT}</p>` : '';
   return `<div class="card" style="text-align:center"><b style="font-size:17px">${P.sent[0].join(' ')}</b><p class="muted small" style="margin-top:6px">${P.sent[1]}</p>
-    <button class="speak-mini" id="psModelSpeak" style="margin-top:8px">🔊 Örneği dinle</button></div>
+    <button class="listen-model-btn" id="psModelSpeak" style="margin-top:10px">🔊 Örneği dinle</button></div>
   <div class="mic-wrap"><button class="mic ${P.listening?'listening':''}" id="psMic">${P.listening?'●':'🎤'}</button></div>
   <p class="muted small" style="text-align:center">${supported? 'Konuşmak için mikrofona dokun' : 'Bu cihazda konuşma tanıma desteklenmiyor (Chrome önerilir)'}</p>
   ${trialNote}
