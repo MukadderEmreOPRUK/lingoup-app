@@ -1,5 +1,5 @@
 // LingoUp — basit çevrimdışı önbellek (cache-first) service worker
-const CACHE_NAME = 'lingoup-v6';
+const CACHE_NAME = 'lingoup-v7';
 const ASSETS = [
   './styles.css', './app.js', './app_events.js', './auth.js', './firebase-config.js',
   './course_a1.js', './course_a2.js', './course_b1.js', './course_b2.js', './course_c1.js',

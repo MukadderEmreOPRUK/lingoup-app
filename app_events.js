@@ -7,13 +7,22 @@ function openPaywall(){ state.prevScreen = state.screen; go('paywall'); }
 function lessonXp(L, n){ touchStudy(n); L.xpEarned += n; }
 
 function recognizeSpeech(targetText, onDone){
+  // ÖNEMLİ: onDone() ne olursa olsun (destek yok / izin reddi / başlatma hatası /
+  // sonuç / hata / erken bitiş) MUTLAKA çağrılmalı. Aksi halde çağıran taraf
+  // "dinleniyor" durumunu asla sıfırlamaz ve mikrofon butonu kilitli kalır.
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if(!SR){ showToast('Bu tarayıcı konuşma tanımayı desteklemiyor.'); return; }
-  const rec = new SR();
+  if(!SR){
+    showToast('Bu cihazda konuşma tanıma desteklenmiyor. Chrome tarayıcısını dene.');
+    onDone({ok:false, text:'', msg:'Bu cihaz/tarayıcı konuşma tanımayı desteklemiyor.', ratio:0, unsupported:true});
+    return null;
+  }
+  let rec;
+  try{ rec = new SR(); }
+  catch(e){ onDone({ok:false, text:'', msg:'Mikrofon başlatılamadı.', ratio:0, unsupported:true}); return null; }
   rec.lang = 'en-US'; rec.maxAlternatives = 1; rec.interimResults = false;
   let done = false;
+  const finish = (res)=>{ if(done) return; done=true; onDone(res); };
   rec.onresult = (e)=>{
-    done = true;
     const text = e.results[0][0].transcript;
     const norm = s => s.toLowerCase().replace(/[.,!?;:'"]/g,'').split(/\s+/).filter(Boolean);
     const targetWords = norm(targetText);
@@ -26,11 +35,12 @@ function recognizeSpeech(targetText, onDone){
     if(ratio>=0.85){ ok=true; msg='Mükemmel telaffuz! 🎉'; }
     else if(ratio>=0.55){ ok=true; msg='İyi gidiyorsun, biraz daha pratik yap.'; }
     else{ ok=false; msg='Tekrar dene, cümleyi dinleyip taklit etmeyi unutma.'; }
-    onDone({ok, text, msg, ratio});
+    finish({ok, text, msg, ratio});
   };
-  rec.onerror = ()=>{ if(!done) onDone({ok:false, text:'(anlaşılamadı)', msg:'Ses algılanamadı, tekrar dene.', ratio:0}); };
-  rec.onend = ()=>{ if(!done) onDone({ok:false, text:'(anlaşılamadı)', msg:'Ses algılanamadı, tekrar dene.', ratio:0}); };
-  try{ rec.start(); }catch(e){ showToast('Mikrofon başlatılamadı.'); }
+  rec.onerror = ()=>{ finish({ok:false, text:'(anlaşılamadı)', msg:'Ses algılanamadı, tekrar dene.', ratio:0}); };
+  rec.onend = ()=>{ finish({ok:false, text:'(anlaşılamadı)', msg:'Ses algılanamadı, tekrar dene.', ratio:0}); };
+  try{ rec.start(); }
+  catch(e){ showToast('Mikrofon başlatılamadı.'); finish({ok:false, text:'', msg:'Mikrofon başlatılamadı.', ratio:0, unsupported:true}); }
   return rec;
 }
 
@@ -42,7 +52,7 @@ function resetProgress(){
     onboarded:false, onbStep:0, onbLevel:"A1", onbGoal:"general", onbTime:10,
     screen:"onboarding", prevScreen:"home", practiceLevel:"A1", learnLevel:"A1", practiceModule:"vocab",
     unitStatus:{}, wordStatus:{}, quizStats:{}, sentenceStats:{}, listeningStats:{}, speakingStats:{},
-    xp:0, streak:0, lastStudyDate:null, activityLog:{}, premium:false, premiumPlan:null, soundOn,
+    xp:0, streak:0, lastStudyDate:null, activityLog:{}, premium:false, premiumPlan:null, speakingFreeUsed:0, soundOn,
     user, authTab:'signin', sideMenuOpen:false,
     vocabIndex:{}, vocabFilter:{}, sentenceIndex:{}, lesson:null, toast:null
   };
@@ -89,11 +99,11 @@ function bindScreenEvents(){
 
   /* ---- HOME ---- */
   if(state.screen==='home'){
-    $('#goPaywall').addEventListener('click', openPaywall);
-    $('#continueLearning').addEventListener('click', ()=>{ const t=nextLessonTarget(); startLesson(t.level,t.unitIdx,'home'); });
-    $('#startTodayLesson').addEventListener('click', ()=>{ const t=nextLessonTarget(); startLesson(t.level,t.unitIdx,'home'); });
+    $('#goPaywall') && $('#goPaywall').addEventListener('click', openPaywall);
+    $('#continueLearning') && $('#continueLearning').addEventListener('click', ()=>{ const t=nextLessonTarget(); startLesson(t.level,t.unitIdx,'home'); });
+    $('#startTodayLesson') && $('#startTodayLesson').addEventListener('click', ()=>{ const t=nextLessonTarget(); startLesson(t.level,t.unitIdx,'home'); });
     $('#startTodayLesson2') && $('#startTodayLesson2').addEventListener('click', ()=>{ const t=nextLessonTarget(); startLesson(t.level,t.unitIdx,'home'); });
-    $('#seeAllPractice').addEventListener('click', ()=>go('practice'));
+    $('#seeAllPractice') && $('#seeAllPractice').addEventListener('click', ()=>go('practice'));
     $('#goProgressBtn') && $('#goProgressBtn').addEventListener('click', ()=>go('progress'));
     $('#goPaywallBtn') && $('#goPaywallBtn').addEventListener('click', openPaywall);
     $('#openSideMenu') && $('#openSideMenu').addEventListener('click', ()=>{ state.sideMenuOpen=true; render(); });
@@ -102,7 +112,6 @@ function bindScreenEvents(){
       const mod = b.dataset.qp;
       if(mod==='learn'){ go('learn'); return; }
       if(mod==='practice'){ go('practice'); return; }
-      if(mod==='speaking' && !state.premium){ openPaywall(); return; }
       state.practiceModule = mod; go('practice');
     }));
   }
@@ -126,11 +135,10 @@ function bindScreenEvents(){
   /* ---- LEARN ---- */
   if(state.screen==='learn'){
     $$('[data-learnlv]').forEach(b=>b.addEventListener('click', ()=>{
-      const lv = b.dataset.learnlv;
-      if(isLevelLocked(lv)){ openPaywall(); return; }
-      state.learnLevel = lv; render();
+      state.learnLevel = b.dataset.learnlv; render();
     }));
     $$('[data-unit]').forEach(b=>b.addEventListener('click', ()=>{
+      if(b.dataset.premiumlock){ openPaywall(); return; }
       if(b.dataset.locked){ showToast('Önce önceki üniteyi tamamla 🔒'); return; }
       startLesson(state.learnLevel, parseInt(b.dataset.unit,10), 'learn');
     }));
@@ -211,26 +219,39 @@ function bindScreenEvents(){
       $('#lnNext') && $('#lnNext').addEventListener('click', ()=>{ L.listenPos++; L.listenOptions=null; render(); });
     }
     if(step==='speaking'){
-      $('#lpListenModel').addEventListener('click', ()=>speak(L.speakPool[L.speakPos][0].join(' ')));
-      $('#lpMic').addEventListener('click', ()=>{
-        if(L.listening) return;
-        L.listening = true; render();
-        const target = L.speakPool[L.speakPos][0].join(' ');
-        recognizeSpeech(target, (res)=>{
-          L.listening=false; L.speakResult=res;
-          state.speakingStats[L.level].total++;
-          if(res.ok){ state.speakingStats[L.level].correct++; L.speakCorrect++; lessonXp(L,5); } else { lessonXp(L,1); }
-          render();
+      if(speakingLocked()){
+        $('#lpUnlockBtn') && $('#lpUnlockBtn').addEventListener('click', openPaywall);
+        $('#lpSkip') && $('#lpSkip').addEventListener('click', ()=>{ L.stepIdx++; render(); });
+      } else {
+        $('#lpListenModel').addEventListener('click', ()=>speak(L.speakPool[L.speakPos][0].join(' ')));
+        $('#lpMic').addEventListener('click', ()=>{
+          if(L.listening) return;
+          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if(!SR){ showToast('Bu cihazda konuşma tanıma desteklenmiyor. Chrome tarayıcısını dene.'); return; }
+          L.listening = true; render();
+          const target = L.speakPool[L.speakPos][0].join(' ');
+          recognizeSpeech(target, (res)=>{
+            L.listening=false; L.speakResult=res;
+            if(!res.unsupported){
+              state.speakingStats[L.level].total++;
+              if(res.ok){ state.speakingStats[L.level].correct++; L.speakCorrect++; lessonXp(L,5); } else { lessonXp(L,1); }
+              if(!state.premium) state.speakingFreeUsed++;
+            }
+            render();
+          });
         });
-      });
-      $('#lpNext') && $('#lpNext').addEventListener('click', ()=>{ L.speakPos++; L.speakResult=null; render(); });
+        $('#lpNext') && $('#lpNext').addEventListener('click', ()=>{ L.speakPos++; L.speakResult=null; render(); });
+      }
     }
     if(step==='complete'){
       $('#lessonFinish').addEventListener('click', ()=>{
         const key = L.level+'#'+L.unitIdx;
         state.unitStatus[key] = 'completed';
         const nextKey = L.level+'#'+(L.unitIdx+1);
-        if(state.unitStatus[nextKey]==='locked') state.unitStatus[nextKey]='active';
+        // B2/C1 gibi premium'a kilitli seviyelerde sadece ilk ünite ücretsizdir;
+        // ücretsiz kullanıcı için tamamlasa bile bir sonraki ünite açılmaz.
+        const canUnlockNext = state.premium || !isLevelLocked(L.level);
+        if(canUnlockNext && state.unitStatus[nextKey]==='locked') state.unitStatus[nextKey]='active';
         const origin = L.origin||'learn';
         state.lesson=null;
         go(origin);
@@ -241,20 +262,16 @@ function bindScreenEvents(){
   /* ---- PRACTICE ---- */
   if(state.screen==='practice'){
     $$('[data-practicelv]').forEach(b=>b.addEventListener('click', ()=>{
-      const lv = b.dataset.practicelv;
-      if(isLevelLocked(lv)){ openPaywall(); return; }
-      state.practiceLevel = lv; render();
+      state.practiceLevel = b.dataset.practicelv; render();
     }));
     $$('[data-mod]').forEach(b=>b.addEventListener('click', ()=>{
-      const mod = b.dataset.mod;
-      if(mod==='speaking' && !state.premium){ state.practiceModule = mod; render(); return; }
-      state.practiceModule = mod; render();
+      state.practiceModule = b.dataset.mod; render();
     }));
     $('#unlockPremiumBtn2') && $('#unlockPremiumBtn2').addEventListener('click', openPaywall);
     $('#unlockPremiumBtn3') && $('#unlockPremiumBtn3').addEventListener('click', openPaywall);
 
     const lv = state.practiceLevel;
-    if(state.practiceModule==='vocab' && !isLevelLocked(lv)){
+    if(state.practiceModule==='vocab'){
       const {all, idxs} = currentPracticeVocabIdxs(lv);
       let pos = state.vocabIndex[lv]; if(pos>=idxs.length) pos=0;
       const w = all[idxs[pos]];
@@ -273,7 +290,7 @@ function bindScreenEvents(){
       $('#pvNext') && $('#pvNext').addEventListener('click', ()=>{ state.vocabIndex[lv] = (pos+1)%idxs.length; render(); });
       $$('[data-vfilter]').forEach(b=>b.addEventListener('click', ()=>{ state.vocabFilter[lv]=b.dataset.vfilter; state.vocabIndex[lv]=0; render(); }));
     }
-    if(state.practiceModule==='quiz' && !isLevelLocked(lv)){
+    if(state.practiceModule==='quiz'){
       const Q = practiceQuiz[lv];
       $('#pqSpeak') && $('#pqSpeak').addEventListener('click', ()=>speak(Q.w.en));
       $$('[data-pqopt]').forEach(b=>b.addEventListener('click', ()=>{
@@ -290,7 +307,7 @@ function bindScreenEvents(){
       }));
       $('#pqNext') && $('#pqNext').addEventListener('click', ()=>{ practiceQuiz[lv]=null; render(); });
     }
-    if(state.practiceModule==='sentence' && !isLevelLocked(lv)){
+    if(state.practiceModule==='sentence'){
       const P = practiceSentence[lv];
       $$('#psBank [data-ppick]').forEach(el=>el.addEventListener('click', ()=>{
         if(P.checked) return; const i=parseInt(el.dataset.ppick,10); if(P.bank[i].used) return;
@@ -303,7 +320,7 @@ function bindScreenEvents(){
       $('#psReset') && $('#psReset').addEventListener('click', ()=>{ P.bank.forEach(t=>t.used=false); P.pick=[]; P.checked=false; render(); });
       $('#psCheck') && $('#psCheck').addEventListener('click', ()=>{
         P.checked = true;
-        const allSentences = []; LEVEL_META[lv].units.forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
+        const allSentences = []; trialUnits(lv).forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
         const sent = allSentences[state.sentenceIndex[lv]];
         const built = P.pick.map(i=>P.bank[i].word).join(' ');
         state.sentenceStats[lv].total++;
@@ -311,12 +328,12 @@ function bindScreenEvents(){
         render();
       });
       $('#psNext') && $('#psNext').addEventListener('click', ()=>{
-        const allSentences = []; LEVEL_META[lv].units.forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
+        const allSentences = []; trialUnits(lv).forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
         state.sentenceIndex[lv] = (state.sentenceIndex[lv]+1) % allSentences.length;
         render();
       });
     }
-    if(state.practiceModule==='listening' && !isLevelLocked(lv)){
+    if(state.practiceModule==='listening'){
       const Q = practiceListening[lv];
       $('#plPlay') && $('#plPlay').addEventListener('click', ()=>speak(Q.sent[0].join(' ')));
       $$('[data-plopt]').forEach(b=>b.addEventListener('click', ()=>{
@@ -327,26 +344,32 @@ function bindScreenEvents(){
       }));
       $('#plNext') && $('#plNext').addEventListener('click', ()=>{ practiceListening[lv]=null; render(); });
     }
-    if(state.practiceModule==='grammar' && !isLevelLocked(lv)){
-      $('#pgSpeak') && $('#pgSpeak').addEventListener('click', ()=>speak(LEVEL_META[lv].units[practiceGrammarIdx[lv]||0].grammar.example));
-      $('#pgPrev') && $('#pgPrev').addEventListener('click', ()=>{ const n=LEVEL_META[lv].units.length; practiceGrammarIdx[lv]=((practiceGrammarIdx[lv]||0)-1+n)%n; render(); });
-      $('#pgNext') && $('#pgNext').addEventListener('click', ()=>{ const n=LEVEL_META[lv].units.length; practiceGrammarIdx[lv]=((practiceGrammarIdx[lv]||0)+1)%n; render(); });
+    if(state.practiceModule==='grammar'){
+      $('#pgSpeak') && $('#pgSpeak').addEventListener('click', ()=>speak(trialUnits(lv)[practiceGrammarIdx[lv]||0].grammar.example));
+      $('#pgPrev') && $('#pgPrev').addEventListener('click', ()=>{ const n=trialUnits(lv).length; practiceGrammarIdx[lv]=((practiceGrammarIdx[lv]||0)-1+n)%n; render(); });
+      $('#pgNext') && $('#pgNext').addEventListener('click', ()=>{ const n=trialUnits(lv).length; practiceGrammarIdx[lv]=((practiceGrammarIdx[lv]||0)+1)%n; render(); });
     }
-    if(state.practiceModule==='speaking' && state.premium && !isLevelLocked(lv)){
+    if(state.practiceModule==='speaking' && !speakingLocked()){
       const P = practiceSpeaking[lv];
       $('#psModelSpeak') && $('#psModelSpeak').addEventListener('click', ()=>speak(P.sent[0].join(' ')));
       $('#psMic') && $('#psMic').addEventListener('click', ()=>{
-        if(P.listening) return; P.listening=true; render();
+        if(P.listening) return;
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if(!SR){ showToast('Bu cihazda konuşma tanıma desteklenmiyor. Chrome tarayıcısını dene.'); return; }
+        P.listening=true; render();
         const target = P.sent[0].join(' ');
         recognizeSpeech(target, (res)=>{
           P.listening=false; P.result=res;
-          state.speakingStats[lv].total++;
-          if(res.ok){ state.speakingStats[lv].correct++; touchStudy(5); } else { touchStudy(1); }
+          if(!res.unsupported){
+            state.speakingStats[lv].total++;
+            if(res.ok){ state.speakingStats[lv].correct++; touchStudy(5); } else { touchStudy(1); }
+            if(!state.premium) state.speakingFreeUsed++;
+          }
           render();
         });
       });
       $('#psSpeakNext') && $('#psSpeakNext').addEventListener('click', ()=>{
-        const allSentences = []; LEVEL_META[lv].units.forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
+        const allSentences = []; trialUnits(lv).forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
         practiceSpeaking[lv] = {sent: allSentences[Math.floor(Math.random()*allSentences.length)], listening:false, result:null};
         render();
       });
@@ -376,6 +399,7 @@ function bindScreenEvents(){
     $('#planYearly') && $('#planYearly').addEventListener('click', ()=>{ paywallPlan='yearly'; render(); });
     $('#startPremium') && $('#startPremium').addEventListener('click', ()=>{
       state.premium = true; state.premiumPlan = paywallPlan;
+      unlockEligibleUnits();
       showToast('Premium aktif! (simülasyon)');
       go(state.prevScreen);
     });

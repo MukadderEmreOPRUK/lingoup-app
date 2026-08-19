@@ -14,11 +14,12 @@ var LOGO_MARK = '<img src="icons/logo-mark.png" alt="LingoUp" class="logo-img">'
 var NAV_ICONS = {
   home: '<svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5v8a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   learn: '<svg viewBox="0 0 24 24"><path d="M4 5a3 3 0 0 1 3-3h4v17H7a3 3 0 0 0-3 3V5Z"/><path d="M20 5a3 3 0 0 0-3-3h-4v17h4a3 3 0 0 1 3 3V5Z"/></svg>',
-  practice: '<span class="lightning">⚡</span>',
+  practice: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z" stroke-linejoin="round"/></svg>',
   progress: '<svg viewBox="0 0 24 24"><path d="M4 19V10"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19V3"/></svg>',
   profile: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/></svg>'
 };
 var FREE_LEVELS = ["A1","A2","B1"];
+var SPEAKING_FREE_LIMIT = 5; // Premium olmayan kullanıcılar için ücretsiz konuşma pratiği deneme hakkı
 var GOALS = [
   {id:"travel", label:"Seyahat", icon:"✈️"},
   {id:"career", label:"İş / Kariyer", icon:"💼"},
@@ -52,6 +53,7 @@ var state = {
   xp:0, streak:0, lastStudyDate:null,
   activityLog:{},       // "YYYY-MM-DD" -> xp
   premium:false, premiumPlan:null,
+  speakingFreeUsed:0,
   soundOn:true,
   user:null, authTab:'signin', sideMenuOpen:false,
   vocabIndex:{}, vocabFilter:{},
@@ -120,36 +122,23 @@ function speakBrowserTTS(text){
   }catch(e){}
 }
 
-var __speakAudio = null;
-var __speakFallbackTimer = null;
+// Sesin hep ve hemen çalması için tarayıcının kendi (yerleşik) seslendirme
+// motorunu doğrudan kullanıyoruz. Daha önce Google Translate'in gayriresmi
+// seslendirme adresi denenip başarısız olunca tarayıcı sesine "geri düşülüyordu";
+// ama bu geri düşüş çoğu zaman kullanıcı dokunuşunun hemen dışında, asenkron bir
+// an içinde gerçekleştiği için iOS Safari sesi engelliyordu (tamamen sessiz
+// kalıyordu). speechSynthesis.speak() çağrısını dokunma olayının içinde,
+// senkron olarak yapmak bu sorunu ortadan kaldırır.
+if('speechSynthesis' in window){
+  // Ses listesini erkenden ısıt: bazı tarayıcılarda ilk çağrıda boş döner.
+  try{ window.speechSynthesis.getVoices(); }catch(e){}
+  if('onvoiceschanged' in window.speechSynthesis){
+    try{ window.speechSynthesis.onvoiceschanged = ()=>{ try{ window.speechSynthesis.getVoices(); }catch(e){} }; }catch(e){}
+  }
+}
 function speak(text){
   if(!state.soundOn || !text) return;
-  // Google Translate'in seslendirme motorunu kullan (daha doğal telaffuz);
-  // sadece gerçekten başarısız olursa tarayıcının yerleşik seslendirmesine geri düş.
-  // NOT: "stalled" olayı normal ağ arabelleğe alma sırasında da tetiklenebilir,
-  // bu yüzden gerçek bir hata sayılmaz; sadece "error" olayı veya uzun süreli
-  // tam sessizlik (aşağıdaki zaman aşımı) yedeğe geçişi tetikler.
-  if(__speakFallbackTimer){ clearTimeout(__speakFallbackTimer); __speakFallbackTimer = null; }
-  try{
-    if(__speakAudio){ try{ __speakAudio.pause(); }catch(e){} }
-    const url = 'https://translate.google.com/translate_tts?ie=UTF-8&q=' + encodeURIComponent(text.slice(0,190)) + '&tl=en&client=tw-ob&idx=0&total=1&textlen=' + text.length;
-    const audio = new Audio();
-    audio.preload = 'auto';
-    __speakAudio = audio;
-    let settled = false;
-    const clearFallbackTimer = ()=>{ if(__speakFallbackTimer){ clearTimeout(__speakFallbackTimer); __speakFallbackTimer=null; } };
-    const cancelFallback = ()=>{ settled = true; clearFallbackTimer(); };
-    const fallback = ()=>{ if(settled) return; settled = true; clearFallbackTimer(); speakBrowserTTS(text); };
-    audio.addEventListener('canplay', cancelFallback, {once:true});
-    audio.addEventListener('playing', cancelFallback, {once:true});
-    audio.addEventListener('error', fallback);
-    audio.src = url;
-    const playPromise = audio.play();
-    if(playPromise && typeof playPromise.catch === 'function') playPromise.catch(fallback);
-    // Google sesi makul bir sürede (yavaş bağlantılar dahil) yüklenip çalmaya
-    // başlamazsa ancak o zaman tarayıcı sesine geç.
-    __speakFallbackTimer = setTimeout(()=>{ if(!settled && audio.currentTime===0) fallback(); }, 3500);
-  }catch(e){ speakBrowserTTS(text); }
+  speakBrowserTTS(text);
 }
 
 /* ---------------- KALICI DEPOLAMA (cihazda) ---------------- */
@@ -167,7 +156,7 @@ function buildSavePayload(){
     unitStatus: state.unitStatus, wordStatus: state.wordStatus,
     quizStats: state.quizStats, sentenceStats: state.sentenceStats, listeningStats: state.listeningStats, speakingStats: state.speakingStats,
     xp: state.xp, streak: state.streak, lastStudyDate: state.lastStudyDate, activityLog: state.activityLog,
-    premium: state.premium, premiumPlan: state.premiumPlan, soundOn: state.soundOn,
+    premium: state.premium, premiumPlan: state.premiumPlan, speakingFreeUsed: state.speakingFreeUsed, soundOn: state.soundOn,
     learnLevel: state.learnLevel, practiceLevel: state.practiceLevel,
     theme: document.documentElement.getAttribute('data-theme') || 'light'
   };
@@ -187,6 +176,7 @@ function applySavedData(d){
   if(d.activityLog) state.activityLog = Object.assign({}, state.activityLog, d.activityLog);
   if(typeof d.premium==='boolean') state.premium = d.premium;
   if(d.premiumPlan) state.premiumPlan = d.premiumPlan;
+  if(typeof d.speakingFreeUsed==='number') state.speakingFreeUsed = d.speakingFreeUsed;
   if(typeof d.soundOn==='boolean') state.soundOn = d.soundOn;
   if(typeof d.onboarded==='boolean') state.onboarded = d.onboarded;
   if(d.onbLevel) state.onbLevel = d.onbLevel;
@@ -215,6 +205,23 @@ function showToast(msg){
 }
 
 function isLevelLocked(lv){ return !FREE_LEVELS.includes(lv) && !state.premium; }
+// Premium'a kilitli bir seviyede sadece ilk ünite ücretsiz denenebilir; diğer üniteler
+// tamamlanmış olsa bile Premium alınmadan açılmaz (deneme-sonra-premium mantığı).
+function trialUnits(lv){ return isLevelLocked(lv) ? LEVEL_META[lv].units.slice(0,1) : LEVEL_META[lv].units; }
+// Kullanıcı Premium'a geçtiğinde, daha önce tamamlanmış ama bir sonraki ünitesi
+// seviye kilidi yüzünden 'locked' kalmış üniteleri açar.
+function unlockEligibleUnits(){
+  LEVELS.forEach(lv=>{
+    LEVEL_META[lv].units.forEach((u,ui)=>{
+      if(ui===0) return;
+      const prevKey = lv+'#'+(ui-1), key = lv+'#'+ui;
+      if(state.unitStatus[prevKey]==='completed' && state.unitStatus[key]==='locked') state.unitStatus[key]='active';
+    });
+  });
+}
+// Konuşma pratiği: Premium olmayan kullanıcılar için sınırlı ücretsiz deneme hakkı.
+function speakingLocked(){ return !state.premium && state.speakingFreeUsed >= SPEAKING_FREE_LIMIT; }
+function speakingRemaining(){ return Math.max(0, SPEAKING_FREE_LIMIT - state.speakingFreeUsed); }
 
 /* ---------------- UNIT / PROGRESS HELPERS ---------------- */
 function unitWordCount(lv,ui){ return LEVEL_META[lv].units[ui].words.length; }
@@ -234,7 +241,10 @@ function overallAccuracy(kind){
 }
 function flatWords(lv){
   const out=[];
-  LEVEL_META[lv].units.forEach((u,ui)=>u.words.forEach((w,wi)=>out.push({unit:ui,idx:wi,en:w[0],tr:w[1],ex:w[2],exTr:w[3]})));
+  LEVEL_META[lv].units.forEach((u,ui)=>{
+    if(trialUnits(lv).indexOf(u)===-1) return;
+    u.words.forEach((w,wi)=>out.push({unit:ui,idx:wi,en:w[0],tr:w[1],ex:w[2],exTr:w[3]}));
+  });
   return out;
 }
 function nextLessonTarget(){
@@ -255,6 +265,33 @@ function greetingWord(){
   if(h<18) return "İyi günler,";
   return "İyi akşamlar,";
 }
+
+function weeklyActivityData(){
+  const days = [];
+  for(let i=6;i>=0;i--){
+    const d=new Date(); d.setDate(d.getDate()-i);
+    const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    days.push({key, xp: state.activityLog[key]||0, label:['Pz','Pt','Sa','Ça','Pe','Cu','Ct'][d.getDay()]});
+  }
+  return days;
+}
+
+function weeklyChartHTML(){
+  const days = weeklyActivityData();
+  const maxXp = Math.max(10, ...days.map(d=>d.xp));
+  const bars = days.map(d=>`<div class="bar" style="height:${Math.max(6,Math.round(d.xp/maxXp*100))}%" title="${d.xp} XP"></div>`).join('');
+  const labels = days.map(d=>`<span>${d.label}</span>`).join('');
+  return `<div class="chart">${bars}</div><div class="chart-labels">${labels}</div>`;
+}
+
+function estimatedHoursLearned(){
+  // Doğrudan geçen süreyi ölçmüyoruz; XP'den kabaca bir tahmin çıkarıyoruz (~1 dk / 4 XP).
+  const minutes = Math.round(state.xp / 4);
+  const h = Math.floor(minutes/60), m = minutes%60;
+  return h+'sa ' + String(m).padStart(2,'0')+'dk';
+}
+
+function lessonsCompletedAll(){ return LEVELS.reduce((s,lv)=>s+levelUnitsCompleted(lv),0); }
 
 /* ---------------- NAV / ROOT RENDER ---------------- */
 function go(screen){ state.screen = screen; render(); window.scrollTo?.(0,0); const sc=document.getElementById('screenContent'); if(sc) sc.scrollTop=0; }
@@ -288,7 +325,6 @@ function render(){
       {id:'home', label:'Home', icon:NAV_ICONS.home},
       {id:'learn', label:'Learn', icon:NAV_ICONS.learn},
       {id:'practice', label:'Practice', icon:NAV_ICONS.practice},
-      {id:'progress', label:'Progress', icon:NAV_ICONS.progress},
       {id:'profile', label:'Profile', icon:NAV_ICONS.profile}
     ];
     nav.innerHTML = items.map(it=>`<button data-nav="${it.id}" class="nav-item ${state.screen===it.id?'active':''}"><span class="nav-icon">${it.icon}</span><span>${it.label}</span></button>`).join('');
@@ -433,45 +469,47 @@ function renderHome(){
     {id:'learn', label:'Dersler', icon:'📖', cls:'green'},
     {id:'practice', label:'Pratik', icon:'⚡', cls:'yellow'},
     {id:'listening', label:'Dinleme', icon:'🎧', cls:'blue'},
-    {id:'speaking', label:'Konuşma', icon:'🎤', cls:'purple', locked: !state.premium},
+    {id:'speaking', label:'Konuşma', icon:'🎤', cls:'purple', locked: speakingLocked()},
     {id:'vocab', label:'Kelimeler', icon:'📚', cls:'pink'},
     {id:'grammar', label:'Gramer', icon:'▤', cls:'cyan'}
   ];
   const quickHTML = quick.map(q=>`<button class="quick-action" data-qp="${q.id}"><span class="quick-icon ${q.cls} ${q.locked?'locked':''}">${q.locked?'🔒':q.icon}</span>${q.label}</button>`).join('');
+  const name = state.user ? esc(state.user.name) : 'Sen';
   return `
   <div class="app-topbar">
-    <button class="top-button" id="openSideMenu">☰</button>
-    <div class="top-logo"><div class="mini-logo">${LOGO_MARK}</div><span>LingoUp</span></div>
-    <div class="top-actions">
-      <button class="top-button notification-button" id="goPaywall">${state.premium?'⭐':'<i></i>🔔'}</button>
-      <div class="mini-avatar" id="openSideMenu2">${initials}</div>
+    <div class="top-logo"><span>Lingoup</span></div>
+    <div class="mini-avatar" id="openSideMenu2">${initials}</div>
+  </div>
+  <div class="home-greeting section">
+    <h1 style="margin-bottom:2px">${greetingWord()}<br>${name} 👋</h1>
+    <p class="muted small">Serini korumaya devam et!</p>
+  </div>
+  <div class="card continue-card section">
+    <div class="row" style="align-items:flex-start">
+      <div>
+        <div class="muted small">Devam Eden Ders</div>
+        <div class="muted small" style="margin-top:6px">Ünite ${target.unitIdx+1}</div>
+        <h2 style="margin-top:2px">${unit.icon} ${unit.title}</h2>
+      </div>
+      <div class="ring" style="--pct:${pct}%"><b>${pct}%</b></div>
+    </div>
+    <button class="btn btn-primary" id="continueLearning" style="margin-top:14px">Devam Et</button>
+  </div>
+  <div class="grid2 section">
+    <div class="stat-card">
+      <div class="muted small">Günlük Hedef</div>
+      <b style="font-size:17px;display:block;margin:4px 0">${todayXp} / ${dailyGoalXp} dk</b>
+      <div class="progress" style="height:6px"><span style="width:${pct}%"></span></div>
+    </div>
+    <div class="stat-card">
+      <div class="muted small">Seri</div>
+      <b style="font-size:17px;display:block;margin:4px 0">🔥 ${state.streak} gün</b>
+      <div class="muted small">Seriyi bozma!</div>
     </div>
   </div>
-  <div class="user"><div class="avatar">${initials}</div><div><div class="greeting">${greetingWord()}</div><b>${state.user? esc(state.user.name) : 'Sen'}</b><div class="chip">🔥 ${state.streak} gün seri</div></div></div>
-  <div class="card hero section">
-    <div class="row"><div><div class="muted small">Bugünkü hedefin</div><h2>${state.streak} gün seri 🔥</h2><div class="muted small">Seriyi bozma!</div></div>
-      <div class="ring" style="--pct:${pct}%"><b>${pct}%</b></div></div>
-    <div class="row" style="margin:14px 0 7px"><b>${todayXp} / ${dailyGoalXp} XP</b><span class="small muted">Günlük hedef</span></div>
-    <div class="progress"><span style="width:${pct}%"></span></div>
-    <button class="btn btn-primary" id="continueLearning" style="margin-top:13px">Derse devam et</button>
-  </div>
-  <div class="section"><div class="row"><h2>Bugünün dersi</h2><span class="muted small">${5+unit.words.length}dk</span></div>
-    <div class="card"><h3>${unit.icon} ${unit.title}</h3><div class="muted small">${target.level} • Kelime • Quiz • Dinleme${state.premium?' • Konuşma':''}</div>
-    <button class="btn btn-dark" style="margin-top:13px" id="startTodayLesson">Derse başla</button></div>
-  </div>
+  <div class="card section"><h2>Bu Hafta</h2>${weeklyChartHTML()}</div>
   <div class="section"><div class="row"><h2>Hızlı erişim</h2><span class="chip" id="seeAllPractice" style="cursor:pointer">Tümünü gör</span></div>
   <div class="quick-actions">${quickHTML}</div></div>
-  <div class="section"><h2>Serinin durumu</h2>
-  <div class="status-icons">
-    <div class="status-item"><div class="status-icon orange">🔥</div>${state.streak} Seri</div>
-    <div class="status-item"><div class="status-icon yellow">⚡</div>${state.xp} XP</div>
-    <div class="status-item"><div class="status-icon gold">🏆</div>Başarı</div>
-    <div class="status-item"><div class="status-icon gray">🔒</div>${isLevelLocked('B2')?'Kilitli':'Açık'}</div>
-    <div class="status-item"><div class="status-icon green">✓</div>Tamamlandı</div>
-    <div class="status-item"><div class="status-icon blue">🔔</div>Hatırlatma</div>
-    <div class="status-item"><div class="status-icon dark">📴</div>Çevrimdışı</div>
-    <div class="status-item"><div class="status-icon pink">❤</div>Favori</div>
-  </div></div>
   <div class="section"><h2>Hızlı işlemler</h2>
   <div class="action-buttons">
     <button class="action-button primary" id="startTodayLesson2"><span>▶</span>Derse Başla</button>
@@ -501,29 +539,31 @@ function renderLearn(){
   const list = units.map((u,ui)=>{
     const st = state.unitStatus[lv+'#'+ui];
     const known = unitKnownCount(lv,ui);
+    const premiumGated = locked && st==='locked';
     const cls = st==='locked' ? 'locked' : (st==='active' ? 'active' : '');
     const iconContent = st==='completed' ? '✓' : (ui+1);
     const rightMark = st==='completed' ? '✓' : (st==='active' ? '›' : '🔒');
-    return `<button class="lesson-item ${cls}" data-unit="${ui}" ${st==='locked'?'data-locked="1"':''}>
-      <div class="lesson-icon">${iconContent}</div>
+    const iconBg = st==='locked' ? 'var(--muted)' : 'var(--primary)';
+    const lockAttr = st==='locked' ? (premiumGated ? 'data-premiumlock="1"' : 'data-locked="1"') : '';
+    return `<button class="list-row lesson-item ${cls}" data-unit="${ui}" ${lockAttr}>
+      <div class="list-icon" style="background:${iconBg}">${iconContent}</div>
       <div style="flex:1"><b>${u.icon} ${u.title}</b><div class="muted small">${u.words.length} kelime • ${known}/${u.words.length} öğrenildi</div></div>
-      <span>${rightMark}</span>
+      <span class="list-chevron">${rightMark}</span>
     </button>`;
   }).join('');
+  const trialBanner = locked ? `<div class="card section" style="background:var(--primary-light);border-color:transparent;display:flex;align-items:center;gap:12px">
+      <div style="font-size:24px">🔓</div>
+      <div style="flex:1"><b>${lv} seviyesini ücretsiz dene</b><div class="muted small">İlk üniteyi tamamen ücretsiz kullanabilirsin. Devamı için Premium'a geç.</div></div>
+    </div>` : '';
   return `
   <div class="topbar"><h1 style="margin:0;font-size:22px">Öğren</h1><span class="chip">${lv}</span></div>
   ${levelScrollerHTML(()=>state.learnLevel,'learnlv')}
-  ${locked? `<div class="card rel" style="min-height:120px">
-      <div class="lock-overlay" style="position:static;background:none;color:var(--text)">
-        <div style="font-size:34px">🔒</div>
-        <b>${lv} seviyesi Premium'a özel</b>
-        <p class="muted small">B2 ve C1 seviyelerinin kilidini açmak için Premium'a geç.</p>
-        <button class="btn btn-warning" id="unlockPremiumBtn" style="margin-top:6px">Premium'a Geç</button>
-      </div>
-    </div>` : `
-  <div class="card hero"><div class="row"><div><div class="muted small">Seviyen</div><h2>${lv} ${LEVEL_META[lv].name}</h2></div><div class="ring" style="--pct:${pct}%"><b>${pct}%</b></div></div>
-  <div class="muted small" style="margin-top:8px">A1 → A2 → B1 → B2 → C1</div></div>
-  <div class="section"><h2>Öğrenme yolu</h2><div class="lesson-list">${list}</div></div>`}
+  ${trialBanner}
+  <div class="card level-card"><div class="level-badge">${lv}</div>
+  <div style="flex:1"><div class="muted small">Seviyen</div><h2 style="margin:2px 0 6px">${LEVEL_META[lv].name}</h2>
+  <div class="progress" style="height:6px"><span style="width:${pct}%"></span></div></div>
+  <b style="font-size:15px">${pct}%</b></div>
+  <div class="section"><h2>Öğrenme yolu</h2><div class="lesson-list">${list}</div></div>
   `;
 }
 
@@ -532,9 +572,7 @@ function buildLesson(level, unitIdx){
   const unit = LEVEL_META[level].units[unitIdx];
   const words = unit.words.map((w,wi)=>({idx:wi,en:w[0],tr:w[1],ex:w[2],exTr:w[3]}));
   const quizPool = shuffle(words).slice(0, Math.min(5, words.length));
-  const steps = ['vocab','quiz','sentence','grammar','listening'];
-  if(state.premium) steps.push('speaking');
-  steps.push('complete');
+  const steps = ['vocab','quiz','sentence','grammar','listening','speaking','complete'];
   return {
     level, unitIdx, unit, words, steps, stepIdx:0,
     vocabPos:0, vocabFlipped:false,
@@ -542,7 +580,7 @@ function buildLesson(level, unitIdx){
     sentPos:0, sentPick:[], sentBank:[], sentChecked:false, sentCorrect:0,
     gramSeen:false,
     listenPool: shuffle(unit.sentences).slice(0,3), listenPos:0, listenOptions:null, listenAnswered:false, listenSelected:null, listenCorrect:0, listenPlayed:false,
-    speakPool: state.premium? shuffle(unit.sentences).slice(0,2) : [], speakPos:0, speakResult:null, speakCorrect:0, listening:false,
+    speakPool: shuffle(unit.sentences).slice(0,2), speakPos:0, speakResult:null, speakCorrect:0, listening:false,
     xpEarned:0
   };
 }
@@ -584,11 +622,11 @@ function renderLesson(){
 
 function lessonVocabHTML(L){
   const w = L.words[L.vocabPos];
-  return `<div class="muted small" style="margin-bottom:6px">${L.unit.icon} ${L.unit.title} • Kelime ${L.vocabPos+1}/${L.words.length}</div>
+  return `<div class="vocab-topline"><span class="vocab-progress-pill">${L.unit.icon} ${L.unit.title} • ${L.vocabPos+1}/${L.words.length}</span></div>
   <div class="flip-card ${L.vocabFlipped?'flipped':''}" id="lvFlip">
     <div class="flip-inner">
-      <div class="flip-face front"><div class="word">${w.en}</div><button class="speak-mini" id="lvSpeak" style="margin-top:10px">🔊</button><div class="muted small" style="margin-top:10px">Çevirmek için dokun</div></div>
-      <div class="flip-face back"><div class="word" style="font-size:20px;color:var(--green)">${w.tr}</div><p class="small" style="margin-top:10px">"${w.ex}"</p><p class="muted small">${w.exTr}</p></div>
+      <div class="flip-face front"><div class="vocab-emoji">${L.unit.icon}</div><div class="word">${w.en}</div><button class="speak-mini" id="lvSpeak" style="margin-top:10px">🔊</button><div class="muted small" style="margin-top:10px">Çevirmek için dokun</div></div>
+      <div class="flip-face back"><div class="word" style="font-size:20px;color:var(--green)">${w.tr}</div><div class="vocab-example-box" style="background:var(--bg);border-radius:14px;padding:12px 14px;margin-top:14px;text-align:left;width:100%"><p class="small" style="margin:0">"${w.ex}"</p><p class="muted small" style="margin:6px 0 0">${w.exTr}</p></div></div>
     </div>
   </div>
   <div class="center-col" style="margin-top:16px">
@@ -680,14 +718,28 @@ function lessonListeningHTML(L){
 }
 
 function lessonSpeakingHTML(L){
+  if(speakingLocked()){
+    return `<div class="muted small" style="margin-bottom:6px">${L.unit.title} • Konuşma</div>
+    <div class="card rel" style="min-height:170px">
+      <div class="lock-overlay" style="position:static;background:none;color:var(--text)">
+        <div style="font-size:34px">🎤</div>
+        <b>Ücretsiz konuşma pratiği hakkını kullandın</b>
+        <p class="muted small">Sınırsız AI konuşma pratiği için Premium'a geç.</p>
+        <button class="btn btn-warning" id="lpUnlockBtn" style="margin-top:6px">Premium'a Geç</button>
+      </div>
+    </div>
+    <button class="btn btn-light" id="lpSkip" style="margin-top:14px">Bu adımı atla →</button>`;
+  }
   const sent = L.speakPool[L.speakPos];
   const supported = ('webkitSpeechRecognition' in window) || ('SpeechRecognition' in window);
+  const trialNote = !state.premium ? `<p class="muted small" style="text-align:center;margin-top:6px">Ücretsiz deneme: ${state.speakingFreeUsed}/${SPEAKING_FREE_LIMIT}</p>` : '';
   return `<div class="muted small" style="margin-bottom:6px">${L.unit.title} • Konuşma ${L.speakPos+1}/${L.speakPool.length}</div>
   <h2>Bu cümleyi söyle</h2>
   <div class="card" style="text-align:center"><b style="font-size:17px">${sent[0].join(' ')}</b><p class="muted small" style="margin-top:6px">${sent[1]}</p>
     <button class="speak-mini" id="lpListenModel" style="margin-top:8px">🔊 Örneği dinle</button></div>
   <div class="mic-wrap"><button class="mic ${L.listening?'listening':''}" id="lpMic">${L.listening?'●':'🎤'}</button></div>
-  <p class="muted small" style="text-align:center;margin-top:-6px">${supported? 'Konuşmak için mikrofona dokun' : 'Bu tarayıcı konuşma tanımayı desteklemiyor (Chrome önerilir)'}</p>
+  <p class="muted small" style="text-align:center;margin-top:-6px">${supported? 'Konuşmak için mikrofona dokun' : 'Bu cihazda konuşma tanıma desteklenmiyor (Chrome önerilir)'}</p>
+  ${trialNote}
   ${L.speakResult? `<div class="feedback-box ${L.speakResult.ok?'ok':'bad'}">${L.speakResult.ok?'✅':'🔁'} Duyduğum: "${esc(L.speakResult.text)}" — ${L.speakResult.msg}</div>
     <button class="btn btn-dark" id="lpNext" style="margin-top:14px">Devam Et →</button>` : ''}`;
 }
@@ -715,18 +767,14 @@ function renderPractice(){
     {id:'sentence', label:'✍️ Cümle'},
     {id:'listening', label:'🎧 Dinleme'},
     {id:'grammar', label:'📘 Gramer'},
-    {id:'speaking', label:'🎤 Konuşma' + (state.premium?'':' 🔒')}
+    {id:'speaking', label:'🎤 Konuşma' + (speakingLocked()?' 🔒':'')}
   ];
   const pills = mods.map(m=>`<button class="filterpill ${state.practiceModule===m.id?'active':''}" data-mod="${m.id}">${m.label}</button>`).join('');
   let body = '';
-  if(locked){
+  if(state.practiceModule==='speaking' && speakingLocked()){
     body = `<div class="card rel" style="min-height:160px"><div class="lock-overlay" style="position:static;background:none;color:var(--text)">
-      <div style="font-size:34px">🔒</div><b>${lv} Premium'a özel</b>
-      <button class="btn btn-warning" id="unlockPremiumBtn2" style="margin-top:8px">Premium'a Geç</button></div></div>`;
-  } else if(state.practiceModule==='speaking' && !state.premium){
-    body = `<div class="card rel" style="min-height:160px"><div class="lock-overlay" style="position:static;background:none;color:var(--text)">
-      <div style="font-size:34px">🎤</div><b>AI Konuşma Pratiği Premium'da</b>
-      <p class="muted small">Telaffuzunu geliştirmek için Premium'a geç.</p>
+      <div style="font-size:34px">🎤</div><b>Ücretsiz konuşma hakkını kullandın</b>
+      <p class="muted small">Sınırsız AI konuşma pratiği için Premium'a geç.</p>
       <button class="btn btn-warning" id="unlockPremiumBtn3" style="margin-top:8px">Premium'a Geç</button></div></div>`;
   } else if(state.practiceModule==='vocab'){
     body = practiceVocabHTML(lv);
@@ -741,7 +789,12 @@ function renderPractice(){
   } else if(state.practiceModule==='speaking'){
     body = practiceSpeakingHTML(lv);
   }
+  const trialBanner = locked ? `<div class="card section" style="background:var(--primary-light);border-color:transparent;display:flex;align-items:center;gap:12px">
+      <div style="font-size:24px">🔓</div>
+      <div style="flex:1"><b>${lv} seviyesini ücretsiz dene</b><div class="muted small">İlk ünitenin kelime ve alıştırmaları ücretsiz. Devamı için Premium'a geç.</div></div>
+    </div>` : '';
   return `<div class="topbar"><h1 style="margin:0;font-size:22px">Pratik</h1><span class="chip">${lv}</span></div>
+  ${trialBanner}
   ${levelScrollerHTML(()=>state.practiceLevel,'practicelv')}
   <div class="pillrow">${pills}</div>
   ${body}`;
@@ -765,11 +818,11 @@ function practiceVocabHTML(lv){
   <div class="filter-row" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
     ${['all','new','learning','known'].map(f=>`<button class="filterpill ${filter===f?'active':''}" data-vfilter="${f}">${f==='all'?'Tümü':(f==='new'?'🆕 Yeni':(f==='learning'?'🔁 Öğreniliyor':'✅ Biliyorum'))}</button>`).join('')}
   </div>
-  <p class="muted small" style="text-align:center">Kart ${pos+1}/${useIdxs.length} • ${LEVEL_META[lv].units[w.unit].title} • ${stLabel}</p>
+  <div class="vocab-topline"><span class="vocab-progress-pill">Kart ${pos+1}/${useIdxs.length} • ${LEVEL_META[lv].units[w.unit].title}</span><span class="vocab-progress-pill">${stLabel}</span></div>
   <div class="flip-card" id="pvFlip">
     <div class="flip-inner">
-      <div class="flip-face front"><div class="word">${w.en}</div><button class="speak-mini" id="pvSpeak" style="margin-top:10px">🔊</button></div>
-      <div class="flip-face back"><div class="word" style="font-size:20px;color:var(--green)">${w.tr}</div><p class="small" style="margin-top:8px">"${w.ex}"</p><p class="muted small">${w.exTr}</p></div>
+      <div class="flip-face front"><div class="vocab-emoji">📖</div><div class="word">${w.en}</div><button class="speak-mini" id="pvSpeak" style="margin-top:10px">🔊</button></div>
+      <div class="flip-face back"><div class="word" style="font-size:20px;color:var(--green)">${w.tr}</div><div class="vocab-example-box" style="background:var(--bg);border-radius:14px;padding:12px 14px;margin-top:14px;text-align:left;width:100%"><p class="small" style="margin:0">"${w.ex}"</p><p class="muted small" style="margin:6px 0 0">${w.exTr}</p></div></div>
     </div>
   </div>
   <div class="grid2" style="margin-top:14px">
@@ -806,7 +859,7 @@ function practiceQuizHTML(lv){
 var practiceSentence = {};
 function practiceSentenceHTML(lv){
   const allSentences = [];
-  LEVEL_META[lv].units.forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
+  trialUnits(lv).forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
   let idx = state.sentenceIndex[lv]; if(idx>=allSentences.length) idx=0;
   const key = lv+'|'+idx;
   if(!practiceSentence[lv] || practiceSentence[lv].__key!==key){
@@ -838,7 +891,7 @@ function practiceSentenceHTML(lv){
 var practiceListening = {};
 function practiceListeningHTML(lv){
   const allSentences = [];
-  LEVEL_META[lv].units.forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
+  trialUnits(lv).forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
   if(!practiceListening[lv]){
     const sent = allSentences[Math.floor(Math.random()*allSentences.length)];
     const distractorTexts = [...new Set(allSentences.filter(s=>s[1]!==sent[1]).map(s=>s[1]))];
@@ -860,7 +913,7 @@ function practiceListeningHTML(lv){
 
 var practiceGrammarIdx = {};
 function practiceGrammarHTML(lv){
-  const units = LEVEL_META[lv].units;
+  const units = trialUnits(lv);
   if(practiceGrammarIdx[lv]===undefined) practiceGrammarIdx[lv]=0;
   const idx = practiceGrammarIdx[lv];
   const u = units[idx];
@@ -879,14 +932,16 @@ function practiceGrammarHTML(lv){
 var practiceSpeaking = {};
 function practiceSpeakingHTML(lv){
   const allSentences = [];
-  LEVEL_META[lv].units.forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
+  trialUnits(lv).forEach(u=>u.sentences.forEach(s=>allSentences.push(s)));
   if(!practiceSpeaking[lv]) practiceSpeaking[lv] = {sent: allSentences[Math.floor(Math.random()*allSentences.length)], listening:false, result:null};
   const P = practiceSpeaking[lv];
   const supported = ('webkitSpeechRecognition' in window) || ('SpeechRecognition' in window);
+  const trialNote = !state.premium ? `<p class="muted small" style="text-align:center;margin-top:8px">Ücretsiz deneme: ${state.speakingFreeUsed}/${SPEAKING_FREE_LIMIT}</p>` : '';
   return `<div class="card" style="text-align:center"><b style="font-size:17px">${P.sent[0].join(' ')}</b><p class="muted small" style="margin-top:6px">${P.sent[1]}</p>
     <button class="speak-mini" id="psModelSpeak" style="margin-top:8px">🔊 Örneği dinle</button></div>
   <div class="mic-wrap"><button class="mic ${P.listening?'listening':''}" id="psMic">${P.listening?'●':'🎤'}</button></div>
-  <p class="muted small" style="text-align:center">${supported? 'Konuşmak için mikrofona dokun' : 'Bu tarayıcı konuşma tanımayı desteklemiyor'}</p>
+  <p class="muted small" style="text-align:center">${supported? 'Konuşmak için mikrofona dokun' : 'Bu cihazda konuşma tanıma desteklenmiyor (Chrome önerilir)'}</p>
+  ${trialNote}
   ${P.result? `<div class="feedback-box ${P.result.ok?'ok':'bad'}">Duyduğum: "${esc(P.result.text)}" — ${P.result.msg}</div>
   <button class="btn btn-dark" id="psSpeakNext" style="margin-top:10px">Yeni Cümle</button>`:''}`;
 }
@@ -903,12 +958,6 @@ function renderProgressScreen(){
       <div class="muted small" style="margin-top:3px">${known}/${total} kelime</div>
     </div>`;
   }).join('');
-  // haftalık aktivite
-  const days = [];
-  for(let i=6;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); days.push({key, xp: state.activityLog[key]||0, label:['Pz','Pt','Sa','Ça','Pe','Cu','Ct'][d.getDay()]}); }
-  const maxXp = Math.max(10, ...days.map(d=>d.xp));
-  const bars = days.map(d=>`<div class="bar" style="height:${Math.max(6,Math.round(d.xp/maxXp*100))}%" title="${d.xp} XP"></div>`).join('');
-  const labels = days.map(d=>`<span>${d.label}</span>`).join('');
   const badges = [
     {id:'w10', label:'İlk 10 Kelime', icon:'🔟', done: totalKnownAll()>=10},
     {id:'w50', label:'50 Kelime', icon:'🎯', done: totalKnownAll()>=50},
@@ -920,16 +969,16 @@ function renderProgressScreen(){
   const badgeHTML = badges.map(b=>`<div class="stat" style="text-align:center;opacity:${b.done?1:.4}"><div style="font-size:22px">${b.icon}</div><div class="small" style="margin-top:4px">${b.label}</div></div>`).join('');
   return `
   <div class="topbar"><h1 style="margin:0;font-size:22px">İlerleme</h1></div>
+  <div class="card level-card section"><div class="level-badge">🏆</div>
+  <div style="flex:1"><div class="muted small">Genel İlerleme</div><h2 style="margin:2px 0 0">${totalKnownAll()}/${totalWordsAll()} kelime</h2></div>
+  </div>
   <div class="grid2 section">
-    <div class="stat"><b>${totalKnownAll()}/${totalWordsAll()}</b><span>Öğrenilen kelime</span></div>
-    <div class="stat"><b>${state.xp}</b><span>Toplam XP</span></div>
-    <div class="stat"><b>🔥 ${state.streak}</b><span>Günlük seri</span></div>
-    <div class="stat"><b>${overallAccuracy('quizStats')===null?'—':overallAccuracy('quizStats')+'%'}</b><span>Quiz doğruluğu</span></div>
+    <div class="stat-card"><div class="muted small">Öğrenilen Kelime</div><b style="font-size:19px;display:block;margin-top:4px">${totalKnownAll()}</b></div>
+    <div class="stat-card"><div class="muted small">Tamamlanan Ders</div><b style="font-size:19px;display:block;margin-top:4px">${lessonsCompletedAll()}</b></div>
+    <div class="stat-card"><div class="muted small">Seri</div><b style="font-size:19px;display:block;margin-top:4px">🔥 ${state.streak} gün</b></div>
+    <div class="stat-card"><div class="muted small">Öğrenilen Süre</div><b style="font-size:19px;display:block;margin-top:4px">${estimatedHoursLearned()}</b></div>
   </div>
-  <div class="card section"><h2>Haftalık aktivite</h2>
-    <div class="chart">${bars}</div>
-    <div class="chart-labels">${labels}</div>
-  </div>
+  <div class="card section"><h2>Haftalık aktivite</h2>${weeklyChartHTML()}</div>
   <div class="card section"><h2>Seviye ilerlemesi</h2>${rows}</div>
   <div class="section"><h2>Rozetler</h2><div class="grid2">${badgeHTML}</div></div>`;
 }
@@ -946,23 +995,27 @@ function renderProfile(){
       ? `<div class="card section"><h3>🔑 Hesabına giriş yap</h3><p class="muted small">İlerlemeni buluta kaydet ve cihazlar arasında senkronize et.</p>
           <button class="btn btn-primary" id="goAuthBtn" style="margin-top:8px">Giriş Yap / Kayıt Ol</button></div>`
       : `<div class="card section"><h3>💾 Yerel kayıt aktif</h3><p class="muted small">İlerlemen bu cihazda otomatik olarak saklanıyor. Google/e-posta ile bulut senkronizasyonu için geliştiricinin Firebase kurulumunu tamamlaması gerekiyor.</p></div>`;
+  const isDark = document.documentElement.getAttribute('data-theme')==='dark';
   return `
   <div class="topbar"><h1 style="margin:0;font-size:22px">Profil</h1></div>
-  <div class="user section"><div class="avatar" style="width:56px;height:56px;font-size:20px">${initials}</div>
-    <div><b style="font-size:17px">${state.user? esc(state.user.name) : 'Sen'}</b><div class="muted small">${state.premium? '⭐ Premium Üye' : 'Ücretsiz Üye'}</div><div class="chip" style="margin-top:4px">🔥 ${state.streak} gün seri</div></div>
+  <div class="section" style="text-align:center;padding:6px 0 4px">
+    <div class="avatar" style="width:78px;height:78px;font-size:28px;margin:0 auto 10px">${initials}</div>
+    <h2 style="margin-bottom:4px">${state.user? esc(state.user.name) : 'Sen'}</h2>
+    <span class="chip">${state.premium? '⭐ Premium Üye' : 'Ücretsiz Üye'}</span>
+    <div class="chip" style="margin-left:6px">🔥 ${state.streak} gün seri</div>
   </div>
   ${accountHTML}
   ${state.premium? `<div class="card premium section"><h3 style="color:#fff">⭐ Premium Aktif</h3><p class="muted small">Plan: ${state.premiumPlan==='yearly'?'Yıllık':'Aylık'}</p>
     <button class="btn btn-light" id="cancelPremiumBtn" style="margin-top:10px">Premium'u Yönet</button></div>`
   : `<div class="card section premium-teaser"><h3>⭐ Premium'a Geç</h3><p class="muted small">Tüm seviyelerin ve AI konuşma pratiğinin kilidini aç.</p>
     <button class="btn btn-warning" id="goPremiumProfile" style="margin-top:8px">Detayları Gör</button></div>`}
-  <div class="card section">
-    <div class="switchrow"><span>🌗 Koyu tema</span><button class="btn btn-light" id="themeToggle" style="width:auto;padding:6px 12px">${document.documentElement.getAttribute('data-theme')==='dark'?'Açık yap':'Koyu yap'}</button></div>
-    <div class="switchrow"><span>🔊 Sesli okuma</span><button class="btn btn-light" id="soundToggle" style="width:auto;padding:6px 12px">${state.soundOn?'Açık':'Kapalı'}</button></div>
+  <div class="section"><h2>Ayarlar</h2>
+    <button class="list-row" id="themeToggle"><div class="list-icon" style="background:var(--primary)">🌗</div><div style="flex:1;text-align:left"><b>Koyu tema</b><div class="muted small">${isDark?'Açık':'Koyu'} yapmak için dokun</div></div><span class="list-chevron">›</span></button>
+    <button class="list-row" id="soundToggle"><div class="list-icon" style="background:var(--primary)">🔊</div><div style="flex:1;text-align:left"><b>Sesli okuma</b><div class="muted small">${state.soundOn?'Açık':'Kapalı'}</div></div><span class="list-chevron">›</span></button>
   </div>
-  <div class="card section">
-    <div class="switchrow"><span>☁️ İlerleme durumu</span><span class="chip">Otomatik kaydediliyor</span></div>
-    <div class="switchrow"><span>♻️ İlerlemeyi sıfırla</span><button class="btn btn-light" id="resetProgressBtn" style="width:auto;padding:6px 12px;color:var(--danger)">Sıfırla</button></div>
+  <div class="section"><h2>Hesap</h2>
+    <div class="list-row"><div class="list-icon" style="background:var(--primary)">☁️</div><div style="flex:1;text-align:left"><b>İlerleme durumu</b><div class="muted small">Otomatik kaydediliyor</div></div></div>
+    <button class="list-row" id="resetProgressBtn"><div class="list-icon" style="background:var(--danger)">♻️</div><div style="flex:1;text-align:left"><b style="color:var(--danger)">İlerlemeyi sıfırla</b></div></button>
   </div>
   <p class="muted small" style="text-align:center">LingoUp v1.0 • İngilizce Öğrenme Kursu</p>`;
 }
